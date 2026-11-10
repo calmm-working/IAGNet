@@ -337,7 +337,7 @@ class IAG(nn.Module):
         if(self.local_rank != None):
             device = torch.device('cuda', self.local_rank)
         else:
-            device = torch.device('cuda:0')
+            device = xyz.device
 
         F_I = self.img_encoder(img)
         ROI_box = self.get_roi_box(B).to(device)
@@ -359,8 +359,8 @@ class IAG(nn.Module):
         B = img_feature.size(0)
         scale_factor = current_size / raw_size
 
-        sub_box[:, :] = sub_box[:, :] * scale_factor
-        obj_box[:, :] = obj_box[:, :] * scale_factor
+        sub_box = sub_box * scale_factor
+        obj_box = obj_box * scale_factor
 
         obj_mask = torch.zeros_like(img_feature)
         obj_roi_box = []
