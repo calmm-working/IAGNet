@@ -133,3 +133,11 @@ dmypy.json
 Data/
 ckpts/
 runs/
+# YOLO / Image-to-3D generated data, caches and downloaded weights
+datasets/
+point_e_model_cache/
+*.onnx
+constraints.txt
+/yolo*.pt
+/yolov8*.pt
+third_party/

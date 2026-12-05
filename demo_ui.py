@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import io
 import random
 
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageOps
 import streamlit as st
 
 from utils.demo_backend import (
@@ -30,6 +32,15 @@ from utils.demo_backend import (
     parse_point_cloud,
     run_iag_inference,
 )
+from utils.gpu_memory import gpu_exclusive
+from utils.image_to_3d import (
+    BACKENDS,
+    finalize_points,
+    image_to_point_cloud,
+    occlusion_ratio,
+    triposr_available,
+)
+from utils.yolo_detector import available_yolo_checkpoints, detect, load_yolo, yolo_choice_for_iag
 
 ROOT_DIR = Path(__file__).resolve().parent
 DEMO_DIR = ROOT_DIR / "Demo"
@@ -38,11 +49,23 @@ CKPTS_DIR = ROOT_DIR / "ckpts"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 POINT_EXTS = {".txt", ".xyz", ".pts", ".csv", ".ply", ".npy"}
 
+AUTO_MODE = "Ảnh bất kỳ (Auto YOLO + Auto 3D)"
+GEN_PC_NAME = "__generate__"
+PC_SRC_GEN = "Tự sinh 3D từ ảnh (Image-to-3D: TripoSR / Point-E)"
+PC_SRC_DATA = "Tự lấy mẫu 3D cùng loại từ Data/"
+ROT_STEPS = [0, 90, 180, 270]
+
 
 @st.cache_resource(show_spinner="Đang tải model IAG-Net vào bộ nhớ...")
 def get_cached_model(ckpt_path: str, device_str: str):
     """Cache loaded ``IAG`` model per checkpoint path and target device."""
     return load_iag_model(ckpt_path, device_str)
+
+
+@st.cache_resource(show_spinner="Đang tải YOLO (subject/object)...")
+def get_cached_yolo(weights: str, mtime: float):
+    """Cache the fine-tuned 2-class YOLO detector (``mtime`` reloads it after retraining)."""
+    return load_yolo(weights)
 
 
 @st.cache_data(show_spinner="Đang lập chỉ mục Data/...")
@@ -189,12 +212,15 @@ def _load_sample_from_dataset(dataset_index: dict) -> tuple | None:
     cls_pts = dataset_index.get("points_by_cls", {}).get(entry["object_cls"].lower(), [])
     if cls_pts:
         with st.expander("Đổi sang Point Cloud 3D khác (tùy chọn)", expanded=False):
-            default_pt_idx = cls_pts.index(pt_rel) if pt_rel in cls_pts else 0
+            pt_options = cls_pts[:300]
+            if pt_rel and pt_rel not in pt_options:
+                pt_options = [pt_rel] + pt_options[:299]
+            default_pt_idx = pt_options.index(pt_rel) if pt_rel in pt_options else 0
             pt_rel = st.selectbox(
                 f"Point Cloud của `{entry['object_cls']}` ({len(cls_pts)} mẫu)",
-                cls_pts[:300],
-                index=min(default_pt_idx, min(len(cls_pts), 300) - 1),
-                key=f"ds_pt_{entry['filename']}",
+                pt_options,
+                index=default_pt_idx,
+                key=f"ds_pt_{split_choice}_{entry['filename']}",
             )
 
     pt_path = ROOT_DIR / pt_rel
@@ -332,11 +358,14 @@ def _load_sample_from_upload(dataset_index: dict) -> tuple | None:
         if len(class_pts) > 1:
             with st.expander("Đổi Point Cloud 3D khác cùng loại (tùy chọn)", expanded=False):
                 cur_rel = str(chosen_pt_path.relative_to(ROOT_DIR)).replace("\\", "/")
-                cur_idx = class_pts.index(cur_rel) if cur_rel in class_pts else 0
+                pt_options = class_pts[:200]
+                if cur_rel and cur_rel not in pt_options:
+                    pt_options = [cur_rel] + pt_options[:199]
+                cur_idx = pt_options.index(cur_rel) if cur_rel in pt_options else 0
                 alt_rel = st.selectbox(
                     "Chọn Point Cloud khác",
-                    class_pts[:200],
-                    index=min(cur_idx, min(len(class_pts), 200) - 1),
+                    pt_options,
+                    index=cur_idx,
                     key=f"up_alt_pt_{up_img.name}_{up_img.size}",
                 )
                 alt_path = ROOT_DIR / alt_rel
@@ -348,6 +377,214 @@ def _load_sample_from_upload(dataset_index: dict) -> tuple | None:
     st.success(f"Box: {box_source_label} | 3D: {pc_source_label}")
     img_sig = ("upload", up_img.name, up_img.size, up_json.name if up_json else box_source_label)
     return pil_img, up_img.name, init_obj, init_sub, init_has_sub, img_sig, pc_data, pc_name
+
+
+def _open_rgb(src) -> Image.Image:
+    """Open an image upright (EXIF orientation) as RGB; transparent pixels become white."""
+    img = ImageOps.exif_transpose(Image.open(src))
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+        bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
+        img = Image.alpha_composite(bg, img)
+    return img.convert("RGB")
+
+
+def _load_sample_auto(dataset_index: dict, device_choice: str, ckpt_path: str | None = None) -> tuple | None:
+    """Any image: YOLO auto-boxes (interaction-aware pair) + Point-E or class-sampled 3D."""
+    up = st.file_uploader(
+        "Chọn 1 ảnh bất kỳ (không cần JSON, không cần file 3D)",
+        type=["jpg", "jpeg", "png", "webp"],
+        key="auto_upload",
+    )
+    if up is not None:
+        pil_img = _open_rgb(up)
+        img_name = up.name
+        base_sig = ("auto-upload", up.name, up.size)
+    else:
+        demo_imgs, _ = discover_demo_assets(DEMO_DIR)
+        if not demo_imgs:
+            st.info("Hãy upload 1 ảnh.")
+            return None
+        img_name = st.selectbox("…hoặc thử nhanh với ảnh trong `Demo/`", [p.name for p in demo_imgs],
+                                key="auto_demo_img")
+        pil_img = _open_rgb(DEMO_DIR / img_name)
+        base_sig = ("auto-demo", img_name)
+    img_w, img_h = pil_img.size
+
+    # ---- Step 1: YOLO auto-box -------------------------------------------------
+    yolo_avail = available_yolo_checkpoints(ROOT_DIR)
+    yolo_ckpt = None
+    if yolo_avail:
+        # Follow the IAG checkpoint (IAG_Seen -> Seen, IAG_Unseen -> Unseen, other -> Combined)
+        # whenever it changes; a manual pick sticks until the IAG checkpoint changes again.
+        if st.session_state.get("_auto_yolo_for_ckpt") != ckpt_path or                 st.session_state.get("auto_yolo") not in yolo_avail:
+            st.session_state["auto_yolo"] = yolo_choice_for_iag(ckpt_path, list(yolo_avail))
+            st.session_state["_auto_yolo_for_ckpt"] = ckpt_path
+        yolo_label = st.selectbox(
+            "YOLO model", list(yolo_avail), key="auto_yolo",
+            help="Tự đổi theo checkpoint IAG (Seen ↔ Seen, Unseen ↔ Unseen, khác → Combined). "
+                 "Ảnh ngoài dataset: Combined thường tốt nhất.",
+        )
+        yolo_ckpt = yolo_avail[yolo_label]
+    conf = st.slider("Ngưỡng confidence YOLO", 0.05, 0.90, 0.25, 0.05, key="auto_conf")
+    result = None
+    yolo_failed = False
+    run_key = (base_sig, conf, str(yolo_ckpt), yolo_ckpt.stat().st_mtime if yolo_ckpt else None)
+    if yolo_ckpt is None:
+        st.warning("Chưa có `ckpts/yolo_piad_{combined,seen,unseen}.pt` (chạy `scripts/train_yolo.py`). "
+                   "Đang dùng box mặc định.")
+    else:
+        if st.session_state.get("_yolo_key") != run_key:
+            try:
+                with st.spinner("YOLO đang khoanh vùng subject / object..."):
+                    yolo = get_cached_yolo(str(yolo_ckpt), yolo_ckpt.stat().st_mtime)
+                    dev = 0 if device_choice.startswith("cuda") else "cpu"
+                    _, res = detect(yolo, pil_img, conf_thres=conf, device=dev)
+                st.session_state["_yolo_key"] = run_key
+                st.session_state["_yolo_result"] = res
+                st.session_state["auto_pair"] = 0
+            except Exception as exc:
+                st.error(f"Lỗi YOLO: {exc} — đang dùng box mặc định (sẽ thử lại ở lần tương tác sau).")
+                st.session_state.pop("_yolo_key", None)
+                st.session_state["_yolo_result"] = None
+                yolo_failed = True
+        result = st.session_state.get("_yolo_result")
+
+    pair_idx = 0
+    if result is None:
+        init_obj, init_sub, init_has_sub = default_boxes(img_w, img_h)
+        if yolo_ckpt is not None and not yolo_failed:
+            st.warning("YOLO không tìm thấy `object` — dùng box mặc định, hãy chỉnh tay trong mục chỉnh box.")
+    else:
+        pairs = result["pairs"][:10]
+        n_sub = sum(d.cls == 0 for d in result["detections"])
+        n_obj = sum(d.cls == 1 for d in result["detections"])
+        if len(pairs) > 1:
+            labels = [
+                f"#{i + 1} | score {p['score']:.3f} | object {p['obj_conf']:.2f}"
+                + (f" | subject {p['sub_conf']:.2f}" if p["has_subject"] else " | không subject")
+                for i, p in enumerate(pairs)
+            ]
+            pair_idx = st.selectbox("Chọn cặp tương tác", list(range(len(pairs))),
+                                    format_func=lambda i: labels[i], key="auto_pair")
+        p = pairs[pair_idx]
+        init_obj = list(p["obj_box"])
+        init_has_sub = bool(p["has_subject"])
+        init_sub = list(p["sub_box"]) if init_has_sub else default_boxes(img_w, img_h)[1]
+        st.success(f"YOLO `{yolo_ckpt.name}`: {n_sub} subject, {n_obj} object → dùng cặp #{pair_idx + 1}")
+        if result.get("fallback"):
+            st.warning(f"Không có object nào đạt ngưỡng {conf:.2f} — đang dùng box object tốt nhất "
+                       f"(confidence {p['obj_conf']:.2f}). Hãy kiểm tra và chỉnh tay nếu lệch.")
+
+    # ---- Step 2: point cloud source ---------------------------------------------
+    src = st.radio("Nguồn Point Cloud 3D", [PC_SRC_GEN, PC_SRC_DATA], key="auto_pc_src", horizontal=True)
+    if src == PC_SRC_DATA:
+        if st.session_state.get("_auto_cls_sig") != base_sig:
+            st.session_state["_auto_cls_sig"] = base_sig
+            guess = auto_resolve_from_image(img_name, ROOT_DIR, dataset_index)["object_cls"]
+            st.session_state["auto_obj_cls"] = guess if guess in OBJECT_CLASSES else "Chair"
+        sel_cls = st.selectbox("Loại vật thể 3D", OBJECT_CLASSES, key="auto_obj_cls")
+        info = auto_resolve_from_image(img_name, ROOT_DIR, dataset_index, override_cls=sel_cls)
+        if info["point_path"] is None:
+            st.error(f"Không tìm thấy Point Cloud mẫu cho `{sel_cls}`.")
+            return None
+        pc_data = parse_point_cloud(info["point_path"].read_bytes(), info["point_path"].name)
+        pc_name = info["point_path"].name
+    else:
+        pc_data, pc_name = None, GEN_PC_NAME
+        st.session_state.pop("_auto_cls_sig", None)  # widget key is dropped while hidden -> re-init on return
+
+    img_sig = ("auto", base_sig, conf, pair_idx)
+    return pil_img, img_name, init_obj, init_sub, init_has_sub, img_sig, pc_data, pc_name
+
+
+def _points_txt_bytes(coords: np.ndarray) -> bytes:
+    buf = io.StringIO()
+    np.savetxt(buf, coords, fmt="%.6f")
+    return buf.getvalue().encode("utf-8")
+
+
+def _generated_point_cloud(
+    pil_img: Image.Image,
+    img_name: str,
+    img_sig: tuple,
+    obj_box: list[int],
+    sub_box: list[int],
+    has_subject: bool,
+    device_choice: str,
+    ckpt_path: str | None,
+) -> tuple[dict | None, str]:
+    """Image-to-3D UI (Point-E / TripoSR). Output is cached per (image, object box, seed, options, backend)."""
+    st.markdown("**Image-to-3D** — sinh point cloud đầy đủ mặt sau từ vùng `object`")
+    backends = (["TripoSR"] if triposr_available() else []) + ["Point-E"]  # TripoSR is the default
+    backend_name = st.radio(
+        "Backend", backends, horizontal=True, key="gen_backend",
+        help="TripoSR (mặc định): mesh rồi lấy mẫu bề mặt, ~20 giây, ~1.8 GB VRAM, hình rõ hơn. "
+             "Point-E: point cloud trực tiếp, ~1.5 phút, ~2.4 GB VRAM.",
+    )
+    occ = occlusion_ratio(obj_box, sub_box, has_subject)
+    if occ > 0.3:
+        st.warning(
+            f"Subject đang che ~{occ * 100:.0f}% vùng object: Image-to-3D từ 1 ảnh sẽ dựng lẫn cả người "
+            "(vd. người đang ngồi trên ghế). Thử bật **Xoá phần người**, hoặc chọn nguồn "
+            f"**{PC_SRC_DATA}** để có hình 3D chuẩn."
+        )
+    g1, g2 = st.columns(2)
+    seed = int(g1.number_input("Seed", min_value=0, max_value=9999, value=0, step=1, key="gen_seed"))
+    remove_human = g2.checkbox("Xoá phần người (human-seg)", value=False, key="gen_remove_human",
+                               help="Trừ mask người khỏi vùng object trước khi sinh 3D. Có thể xoá nhầm "
+                                    "vật thể đang cầm sát người (vd. túi xách).")
+    gen_key = (img_sig[1], tuple(obj_box), seed, remove_human, backend_name)
+    cache: dict = st.session_state.setdefault("_gen_cache", {})
+
+    if st.button(f"✨ Sinh 3D từ ảnh ({backend_name})", type="primary", width="stretch", key="gen_btn"):
+        use_cuda = device_choice.startswith("cuda")
+        prog = st.progress(0.0, text="Đang tách nền + sinh point cloud...")
+        try:
+            iag = get_cached_model(ckpt_path, device_choice) if (ckpt_path and use_cuda) else None
+            with gpu_exclusive(iag):
+                backend = BACKENDS[backend_name](device="cuda" if use_cuda else "cpu")
+                res = image_to_point_cloud(
+                    pil_img, obj_box, backend=backend, seed=seed, remove_human=remove_human,
+                    progress=lambda f: prog.progress(f, text=f"{backend_name} {f * 100:.0f}%"),
+                )
+        except Exception as exc:
+            prog.empty()
+            st.error(f"Lỗi Image-to-3D: {exc}")
+            return None, ""
+        prog.empty()
+        if use_cuda and res["device"] == "cpu":
+            st.warning(f"GPU hết VRAM → đã tự chuyển sang chạy {backend_name} trên CPU.")
+        cache[gen_key] = {"raw_yup": res["raw_yup"], "preview": res["preview"]}
+        while len(cache) > 4:
+            cache.pop(next(iter(cache)))
+
+    entry = cache.get(gen_key)
+    if entry is None:
+        st.info("Bấm **Sinh 3D từ ảnh** (lần đầu nạp weights mất thêm thời gian, ~1–2 phút). "
+                "Box `object` đổi thì phải sinh lại.")
+        return None, ""
+
+    st.image(entry["preview"], caption=f"Object đã tách nền (rembg) — đầu vào {backend_name}", width=200)
+    st.caption("Xoay chỉnh hướng nếu vật thể bị nghiêng (trục đứng chuẩn PIAD là +Y):")
+    r1, r2, r3 = st.columns(3)
+    rx = r1.selectbox("Xoay X (°)", ROT_STEPS, key="gen_rx")
+    ry = r2.selectbox("Xoay Y (°)", ROT_STEPS, key="gen_ry")
+    rz = r3.selectbox("Xoay Z (°)", ROT_STEPS, key="gen_rz")
+    coords = finalize_points(entry["raw_yup"], rotation=(rx, ry, rz), seed=seed)
+
+    stem = Path(img_name).stem
+    tag = backend_name.lower().replace("-", "")
+    d1, d2 = st.columns(2)
+    d1.download_button("Tải point cloud (.txt)", _points_txt_bytes(coords), f"{stem}_{tag}.txt",
+                       mime="text/plain", width="stretch")
+    d2.download_button("Tải point cloud (.ply)", build_ply_bytes(coords, None), f"{stem}_{tag}.ply",
+                       mime="application/octet-stream", width="stretch")
+
+    pc_name = f"{stem}_{tag}_s{seed}_r{rx}-{ry}-{rz}_{abs(hash(gen_key)) % 10**8}.txt"
+    pc_data = {"coords": coords, "gt_matrix": None, "orig_count": len(entry["raw_yup"]),
+               "object_cls": None, "shape_id": None}
+    return pc_data, pc_name
 
 
 def main() -> None:
@@ -375,7 +612,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     with col_in:
         st.subheader("1. Chọn ảnh 2D (tự động nạp Box & 3D)")
-        modes = ["Upload 1 ảnh (tự kéo Box & 3D)", "Mẫu Demo nhanh (Demo/)"]
+        modes = ["Upload 1 ảnh (tự kéo Box & 3D)", "Mẫu Demo nhanh (Demo/)", AUTO_MODE]
         if dataset_index.get("splits"):
             modes.insert(0, "Duyệt Dataset (Seen / Unseen)")
 
@@ -385,6 +622,8 @@ def main() -> None:
             loaded = _load_sample_from_dataset(dataset_index)
         elif source_mode == "Mẫu Demo nhanh (Demo/)":
             loaded = _load_sample_from_demo(dataset_index)
+        elif source_mode == AUTO_MODE:
+            loaded = _load_sample_auto(dataset_index, device_choice, ckpt_path)
         else:
             loaded = _load_sample_from_upload(dataset_index)
 
@@ -440,6 +679,13 @@ def main() -> None:
                     mime="application/json",
                     width="stretch",
                 )
+
+        if pc_name == GEN_PC_NAME:
+            pc_data, pc_name = _generated_point_cloud(
+                pil_img, img_name, img_sig, cur_obj_box, cur_sub_box, cur_has_sub, device_choice, ckpt_path
+            )
+            if pc_data is None:
+                return
 
     # ------------------------------------------------------------------
     # Right Column: Model Inference, 3D Interactive View & Metrics
@@ -566,7 +812,7 @@ def main() -> None:
         else:
             st.warning(
                 "**Chế độ xem trước (chưa có checkpoint `.pt`):** Hiện tại chưa tải file weights nên chưa chạy dự đoán mới. "
-                "Sau khi tải `IAG_Seen.pt` từ Google Drive và đặt vào `D:\\IAGNet\\ckpts\\IAG_Seen.pt`, "
+                f"Sau khi tải `IAG_Seen.pt` từ Google Drive và đặt vào `{CKPTS_DIR / 'IAG_Seen.pt'}`, "
                 "bạn chỉ cần reload trang (F5) để bật suy luận thực tế."
             )
             if gt_scores is not None:

@@ -227,8 +227,13 @@ def discover_checkpoints(root_dir: Path) -> list[Path]:
         if not folder.exists():
             continue
         for p in sorted(folder.rglob("*.pt")) + sorted(folder.rglob("*.pth")):
-            if p.name.lower() != "resnet18.pth":
-                candidates.append(p)
+            dirs = [s.lower() for s in p.relative_to(root_dir).parts[:-1]]
+            name = p.name.lower()
+            # Skip backbone weights and non-IAG models (YOLO detectors, Point-E diffusion weights).
+            if (name == "resnet18.pth" or name.startswith(("yolo_piad_", "yolov", "yolo11"))
+                    or any(d.startswith("yolo") or d == "point_e" for d in dirs)):
+                continue
+            candidates.append(p)
     return candidates
 
 

@@ -42,12 +42,18 @@ def extract_point_file(point_path):
 
     return points_coordinates
 
-def inference_single(img_path, box_path, GT_path, model_path, results_folder):
+def inference_single(img_path, box_path, GT_path, model_path, results_folder, device_str=None, no_vis=False):
+    if device_str is None:
+        device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
+    else:
+        device = torch.device(device_str)
 
     model = get_IAGNet(pre_train=False)
-    checkpoint = torch.load(model_path, map_location='cpu')
-    model.load_state_dict(checkpoint['model'])
-    model = model.cuda()
+    checkpoint = torch.load(model_path, map_location=device)
+    state_dict = checkpoint['model'] if isinstance(checkpoint, dict) and 'model' in checkpoint else checkpoint
+    cleaned = {(k[len('module.'):] if k.startswith('module.') else k): v for k, v in state_dict.items()}
+    model.load_state_dict(cleaned)
+    model = model.to(device)
     model.eval()
 
     Img = Image.open(img_path).convert('RGB')
@@ -57,9 +63,9 @@ def inference_single(img_path, box_path, GT_path, model_path, results_folder):
 
     Img = Img.resize((224, 224))
     Img = img_normalize(Img)
-    Img = Img.unsqueeze(0).cuda()
-    sub_box = sub_box.unsqueeze(0).cuda()
-    obj_box = obj_box.unsqueeze(0).cuda()
+    Img = Img.unsqueeze(0).to(device)
+    sub_box = sub_box.unsqueeze(0).to(device)
+    obj_box = obj_box.unsqueeze(0).to(device)
 
     with open(GT_path,'r') as f:
         coordinates = []
@@ -73,14 +79,15 @@ def inference_single(img_path, box_path, GT_path, model_path, results_folder):
         data_array = np.array(coordinates)
         points_coordinates = data_array[:, 0:3]
         affordance_label = data_array[: , 3:]
-        affordance_label = get_affordance_label(img_path, affordance_label)
+        affordance_label = get_affordance_label(os.path.basename(img_path), affordance_label)
 
         Point = pc_normalize(points_coordinates)
         Point = Point.transpose()
         Points = torch.from_numpy(Point)
         Points = torch.unsqueeze(Points, 0)
-        Points = Points.float().cuda()
-        pred,_,_ = model(Img, Points, sub_box, obj_box)
+        Points = Points.float().to(device)
+        with torch.no_grad():
+            pred,_,_ = model(Img, Points, sub_box, obj_box)
         pred = torch.squeeze(pred)
         affordance_pred = pred.cpu().detach().numpy()
 
@@ -90,7 +97,7 @@ def inference_single(img_path, box_path, GT_path, model_path, results_folder):
         pred_point = o3d.geometry.PointCloud()
         pred_point.points = o3d.utility.Vector3dVector(points_coordinates)
 
-        color = np.zeros((2048,3))
+        color = np.zeros((len(points_coordinates),3))
         reference_color = np.array([255, 0, 0])
         back_color = np.array([190, 190, 190])
 
@@ -99,7 +106,7 @@ def inference_single(img_path, box_path, GT_path, model_path, results_folder):
             color[i] = (reference_color-back_color) * scale_i + back_color
         gt_point.colors = o3d.utility.Vector3dVector(color.astype(np.float64) / 255.0)
 
-        pred_color = np.zeros((2048,3))
+        pred_color = np.zeros((len(points_coordinates),3))
 
         for i, aff_pred in enumerate(affordance_pred):
             scale_i = aff_pred
@@ -107,16 +114,21 @@ def inference_single(img_path, box_path, GT_path, model_path, results_folder):
         pred_point.colors = o3d.utility.Vector3dVector(pred_color.astype(np.float64) / 255.0)
         pred_point.translate((2, 0, 0), relative=True)
 
-        object = GT_path.split('_')[-2]
-        affordance_type = img_path.split('_')[-2]
-        num = (GT_path.split('_')[-1]).split('.')[0]
-        GT_file = results_folder + object + '_' + affordance_type + '_' + num + '_GT' + '.ply'
-        pred_file = results_folder + object + '_' + affordance_type + '_' + num + '_Pred' + '.ply'
+        os.makedirs(results_folder, exist_ok=True)
+        gt_base = os.path.basename(GT_path)
+        img_base = os.path.basename(img_path)
+        object = gt_base.split('_')[-2]
+        affordance_type = img_base.split('_')[-2]
+        num = (gt_base.split('_')[-1]).split('.')[0]
+        GT_file = os.path.join(results_folder, object + '_' + affordance_type + '_' + num + '_GT' + '.ply')
+        pred_file = os.path.join(results_folder, object + '_' + affordance_type + '_' + num + '_Pred' + '.ply')
 
-        o3d.visualization.draw_geometries([gt_point, pred_point], window_name='GT point', width=600, height=600)
+        if not no_vis:
+            o3d.visualization.draw_geometries([gt_point, pred_point], window_name='GT point', width=600, height=600)
 
         o3d.io.write_point_cloud(pred_file, pred_point)
         o3d.io.write_point_cloud(GT_file, gt_point)
+        print(f'Saved: {pred_file} and {GT_file} (device: {device})')
         f.close()    
 
 if __name__=='__main__':
@@ -126,8 +138,9 @@ if __name__=='__main__':
     parser.add_argument('--point_path', type=str, default='Demo/Point_Test_Bag_1.txt', help='test point path')
     parser.add_argument('--box_path', type=str, default='Demo/Img_Test_Bag_lift_1.json', help='test point path')
     parser.add_argument('--results_path', type=str, default='Demo/', help='save Demo path')
+    parser.add_argument('--device', type=str, default=None, help='device (e.g. cuda:0 or cpu)')
+    parser.add_argument('--no_vis', action='store_true', help='skip Open3D popup window and only save .ply files')
 
     opt = parser.parse_args()
 
-    inference_single(opt.img_path, opt.box_path, opt.point_path, opt.model_path, opt.results_path)
-
+    inference_single(opt.img_path, opt.box_path, opt.point_path, opt.model_path, opt.results_path, opt.device, opt.no_vis)

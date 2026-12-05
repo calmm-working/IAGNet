@@ -1,15 +1,13 @@
 import pickle as pkl
 import os
 import pdb
-from turtle import width
-from matplotlib.pyplot import axis
 import numpy as np
 import open3d as o3d
 
 
 Affordance_label_list = ['grasp', 'contain', 'lift', 'open', 
                 'lay', 'sit', 'support', 'wrapgrasp', 'pour', 'move', 'display',
-                'push', 'pull', 'listen', 'wear', 'press', 'cut', 'stab']
+                'push', 'listen', 'wear', 'press', 'cut', 'stab']
 color_list = [[252, 19, 19], [249, 113, 45], [247, 183, 55], [251, 251, 11], [178, 244, 44], [255, 0, 0], 
               [0, 0, 255], [25, 248, 99], [46, 253, 184], [40, 253, 253], [27, 178, 253], [28, 100, 243], 
               [46, 46, 125], [105, 33, 247], [172, 10, 253], [249, 47, 249], [253, 51, 186], [250, 18, 95]]

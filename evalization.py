@@ -14,7 +14,8 @@ import yaml
 import argparse
 
 def Evalization(dataset, data_loader, model_path, use_gpu, Seeting):
-    if use_gpu:
+    use_cuda = bool(use_gpu) and str(use_gpu).lower() not in ('false', '0', 'no') and torch.cuda.is_available()
+    if use_cuda:
         device = torch.device("cuda:0")
     else:
         device = torch.device("cpu")
@@ -39,8 +40,10 @@ def Evalization(dataset, data_loader, model_path, use_gpu, Seeting):
 
     model = get_IAGNet(pre_train=False)
 
-    checkpoint = torch.load(model_path, map_location='cuda:0')
-    model.load_state_dict(checkpoint['model'])
+    checkpoint = torch.load(model_path, map_location=device)
+    state_dict = checkpoint['model'] if isinstance(checkpoint, dict) and 'model' in checkpoint else checkpoint
+    cleaned = {(k[len('module.'):] if k.startswith('module.') else k): v for k, v in state_dict.items()}
+    model.load_state_dict(cleaned)
     model = model.to(device)
     results = torch.zeros((len(dataset), 2048, 1))
     targets = torch.zeros((len(dataset), 2048, 1))
@@ -61,7 +64,7 @@ def Evalization(dataset, data_loader, model_path, use_gpu, Seeting):
 
             point, label = point.float(), label.float()
             label = label.unsqueeze(dim=-1)
-            if(use_gpu):
+            if(use_cuda):
                 img = img.to(device)
                 point = point.to(device)
                 label = label.to(device)
@@ -206,7 +209,7 @@ if __name__=='__main__':
 
     parser.add_argument('--gpu', type=str, default='cuda:0', help='gpu device id')
     parser.add_argument('--use_gpu', type=str, default=True, help='whether or not use gpus')
-    parser.add_argument('--checkpoint_path', type=str, default='ckpt/IAG_Seen.pt', help='checkpoint path')
+    parser.add_argument('--checkpoint_path', '--model_path', dest='checkpoint_path', type=str, default='ckpts/IAG_Seen.pt', help='checkpoint path')
     parser.add_argument('--yaml', type=str, default='config/config_seen.yaml', help='yaml path')
 
     opt = parser.parse_args()
