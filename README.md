@@ -134,6 +134,24 @@ mitsuba Chair.xml
 If your device could not visualize `.exr` file, you can use function `ConvertEXRToJPG` in `rend_point.py` to covert it to `.jpg` file.
 
 
+## 🚀 Demo nâng cấp: ảnh bất kỳ → YOLO box → 3D → affordance
+
+Cài đặt (Python 3.11, git + git-lfs trong PATH):
+```bash
+git lfs install && git clone https://github.com/calmm-working/IAGNet && cd IAGNet
+git checkout feat/yolo-auto-3d && git lfs pull          # ckpts/IAG_*.pt (LFS) + ckpts/yolo_piad_*.pt
+python -m venv .venv && .venv\Scriptsctivate
+pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu126
+pip install -r requirements.txt
+python scripts/setup_third_party.py    # TripoSR code + weights (~1.6 GB); bỏ qua thì demo dùng Point-E
+run_demo.bat                           # hoặc: streamlit run demo_ui.py
+```
+
+- Weights có sẵn trong repo: `ckpts/IAG_Seen.pt`, `ckpts/IAG_Unseen.pt`, `ckpts/yolo_piad_{seen,unseen,combined}.pt`.
+- Tự tải lần đầu chạy: rembg (`ckpts/rembg/`), Point-E + CLIP (`ckpts/point_e/`). Tải trước: `python scripts/setup_third_party.py --prefetch`.
+- Chạy được với GPU 4 GB VRAM (model được offload lần lượt). Chế độ "Duyệt Dataset" cần PIAD trong `Data/` (xem phần Dataset).
+- Train lại YOLO: `python scripts/prepare_yolo_dataset.py --setting seen` rồi `python scripts/train_yolo.py --setting seen`. Đánh giá pipeline: `python scripts/eval_yolo_iag_pipeline.py --setting seen`. Test: `pytest tests`.
+
 ## 🍎 Potential Applications <a name="8"></a> 
 
 <p align="center">
