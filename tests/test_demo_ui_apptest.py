@@ -38,6 +38,8 @@ def _assert_inference_ran(at):
 def test_existing_modes_run_inference(mode_prefix):
     at = _app()
     radio = _mode_radio(at)
+    if not any(o.startswith(mode_prefix) for o in radio.options):
+        pytest.skip(f"'{mode_prefix}' mode hidden (PIAD Data/ not present)")
     radio.set_value(next(o for o in radio.options if o.startswith(mode_prefix))).run()
     _assert_inference_ran(at)
 
