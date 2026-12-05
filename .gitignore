@@ -131,7 +131,12 @@ dmypy.json
 
 # Datasets, checkpoints, and training outputs
 Data/
-ckpts/
+ckpts/*
+# Project weights are versioned (IAG_*.pt via Git LFS); third-party weights stay local
+!ckpts/IAG_Seen.pt
+!ckpts/IAG_Unseen.pt
+!ckpts/yolo_piad_*.pt
+!ckpts/yolo_piad_*.json
 runs/
 # YOLO / Image-to-3D generated data, caches and downloaded weights
 datasets/
