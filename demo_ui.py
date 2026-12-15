@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-import io
+import importlib
 import random
 
 import numpy as np
@@ -32,28 +32,26 @@ from utils.demo_backend import (
     parse_point_cloud,
     run_iag_inference,
 )
-from utils.gpu_memory import gpu_exclusive
-from utils.image_to_3d import (
-    BACKENDS,
-    finalize_points,
-    image_to_point_cloud,
-    occlusion_ratio,
-    triposr_available,
-)
+from utils import clip_3d_retrieval as _clip_3d_retrieval
 from utils.yolo_detector import available_yolo_checkpoints, detect, load_yolo, yolo_choice_for_iag
+
+_clip_3d_retrieval = importlib.reload(_clip_3d_retrieval)
+render_point_cloud_views = _clip_3d_retrieval.render_point_cloud_views
+load_retrieval_index = _clip_3d_retrieval.load_retrieval_index
+retrieve_3d_point_clouds = _clip_3d_retrieval.retrieve_3d_point_clouds
 
 ROOT_DIR = Path(__file__).resolve().parent
 DEMO_DIR = ROOT_DIR / "Demo"
 CKPTS_DIR = ROOT_DIR / "ckpts"
+CLIP_INDEX_PATH = CKPTS_DIR / "clip_3d_index.npz"
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 POINT_EXTS = {".txt", ".xyz", ".pts", ".csv", ".ply", ".npy"}
 
-AUTO_MODE = "Ảnh bất kỳ (Auto YOLO + Auto 3D)"
-GEN_PC_NAME = "__generate__"
-PC_SRC_GEN = "Tự sinh 3D từ ảnh (Image-to-3D: TripoSR / Point-E)"
-PC_SRC_DATA = "Tự lấy mẫu 3D cùng loại từ Data/"
-ROT_STEPS = [0, 90, 180, 270]
+AUTO_MODE = "Ảnh bất kỳ (Auto YOLO + CLIP 3D Retrieval)"
+RET_PC_NAME = "__retrieve__"
+PC_SRC_RETRIEVE = "Truy xuất 3D từ Database (CLIP Multi-View)"
+PC_SRC_DATA = "Chọn thủ công loại 3D từ Data/"
 
 
 @st.cache_resource(show_spinner="Đang tải model IAG-Net vào bộ nhớ...")
@@ -72,6 +70,12 @@ def get_cached_yolo(weights: str, mtime: float):
 def get_dataset_index() -> dict:
     """Cache indexed dataset splits and stem lookup maps."""
     return build_dataset_index(ROOT_DIR)
+
+
+@st.cache_resource(show_spinner="Đang nạp chỉ mục 3D CLIP...")
+def get_cached_retrieval_index(index_path: str, mtime: float) -> dict:
+    """Cache the compressed multi-view CLIP 3D shape index."""
+    return load_retrieval_index(index_path)
 
 
 def _sync_box_state(
@@ -228,6 +232,12 @@ def _load_sample_from_dataset(dataset_index: dict) -> tuple | None:
     st.caption(
         f"Đã tự nạp: Box `{box_path.name if box_path else 'mặc định'}` | 3D `{pt_path.name}`"
     )
+    st.session_state["_active_ds_meta"] = {
+        "split_choice": split_choice,
+        "object_cls": entry["object_cls"],
+        "affordance": entry["affordance"],
+        "img_rel": entry["img_rel"],
+    }
     img_sig = ("dataset", entry["img_rel"])
     return pil_img, entry["filename"], init_obj, init_sub, init_has_sub, img_sig, pc_data, pt_path.name
 
@@ -390,7 +400,7 @@ def _open_rgb(src) -> Image.Image:
 
 
 def _load_sample_auto(dataset_index: dict, device_choice: str, ckpt_path: str | None = None) -> tuple | None:
-    """Any image: YOLO auto-boxes (interaction-aware pair) + Point-E or class-sampled 3D."""
+    """Any image: YOLO auto-boxes (interaction-aware pair) + CLIP Multi-View 3D Retrieval."""
     up = st.file_uploader(
         "Chọn 1 ảnh bất kỳ (không cần JSON, không cần file 3D)",
         type=["jpg", "jpeg", "png", "webp"],
@@ -477,7 +487,7 @@ def _load_sample_auto(dataset_index: dict, device_choice: str, ckpt_path: str | 
                        f"(confidence {p['obj_conf']:.2f}). Hãy kiểm tra và chỉnh tay nếu lệch.")
 
     # ---- Step 2: point cloud source ---------------------------------------------
-    src = st.radio("Nguồn Point Cloud 3D", [PC_SRC_GEN, PC_SRC_DATA], key="auto_pc_src", horizontal=True)
+    src = st.radio("Nguồn Point Cloud 3D", [PC_SRC_RETRIEVE, PC_SRC_DATA], key="auto_pc_src", horizontal=True)
     if src == PC_SRC_DATA:
         if st.session_state.get("_auto_cls_sig") != base_sig:
             st.session_state["_auto_cls_sig"] = base_sig
@@ -491,100 +501,107 @@ def _load_sample_auto(dataset_index: dict, device_choice: str, ckpt_path: str | 
         pc_data = parse_point_cloud(info["point_path"].read_bytes(), info["point_path"].name)
         pc_name = info["point_path"].name
     else:
-        pc_data, pc_name = None, GEN_PC_NAME
+        pc_data, pc_name = None, RET_PC_NAME
         st.session_state.pop("_auto_cls_sig", None)  # widget key is dropped while hidden -> re-init on return
 
     img_sig = ("auto", base_sig, conf, pair_idx)
     return pil_img, img_name, init_obj, init_sub, init_has_sub, img_sig, pc_data, pc_name
 
 
-def _points_txt_bytes(coords: np.ndarray) -> bytes:
-    buf = io.StringIO()
-    np.savetxt(buf, coords, fmt="%.6f")
-    return buf.getvalue().encode("utf-8")
-
-
-def _generated_point_cloud(
+def _retrieve_point_cloud(
     pil_img: Image.Image,
     img_name: str,
     img_sig: tuple,
     obj_box: list[int],
-    sub_box: list[int],
-    has_subject: bool,
     device_choice: str,
-    ckpt_path: str | None,
 ) -> tuple[dict | None, str]:
-    """Image-to-3D UI (Point-E / TripoSR). Output is cached per (image, object box, seed, options, backend)."""
-    st.markdown("**Image-to-3D** — sinh point cloud đầy đủ mặt sau từ vùng `object`")
-    backends = (["TripoSR"] if triposr_available() else []) + ["Point-E"]  # TripoSR is the default
-    backend_name = st.radio(
-        "Backend", backends, horizontal=True, key="gen_backend",
-        help="TripoSR (mặc định): mesh rồi lấy mẫu bề mặt, ~20 giây, ~1.8 GB VRAM, hình rõ hơn. "
-             "Point-E: point cloud trực tiếp, ~1.5 phút, ~2.4 GB VRAM.",
-    )
-    occ = occlusion_ratio(obj_box, sub_box, has_subject)
-    if occ > 0.3:
-        st.warning(
-            f"Subject đang che ~{occ * 100:.0f}% vùng object: Image-to-3D từ 1 ảnh sẽ dựng lẫn cả người "
-            "(vd. người đang ngồi trên ghế). Thử bật **Xoá phần người**, hoặc chọn nguồn "
-            f"**{PC_SRC_DATA}** để có hình 3D chuẩn."
+    """Multi-View CLIP 3D Retrieval UI: match 2D object crop against clean PIAD 3D gallery."""
+    st.markdown("**CLIP Multi-View 3D Retrieval** — truy xuất đám mây điểm sạch từ kho 3D (không dính người)")
+    if not CLIP_INDEX_PATH.is_file():
+        st.error(
+            "Chưa có chỉ mục 3D `ckpts/clip_3d_index.npz`. "
+            "Hãy chạy `python scripts/build_clip_3d_index.py` trước để tạo kho chỉ mục."
         )
-    g1, g2 = st.columns(2)
-    seed = int(g1.number_input("Seed", min_value=0, max_value=9999, value=0, step=1, key="gen_seed"))
-    remove_human = g2.checkbox("Xoá phần người (human-seg)", value=False, key="gen_remove_human",
-                               help="Trừ mask người khỏi vùng object trước khi sinh 3D. Có thể xoá nhầm "
-                                    "vật thể đang cầm sát người (vd. túi xách).")
-    gen_key = (img_sig[1], tuple(obj_box), seed, remove_human, backend_name)
-    cache: dict = st.session_state.setdefault("_gen_cache", {})
-
-    if st.button(f"✨ Sinh 3D từ ảnh ({backend_name})", type="primary", width="stretch", key="gen_btn"):
-        use_cuda = device_choice.startswith("cuda")
-        prog = st.progress(0.0, text="Đang tách nền + sinh point cloud...")
-        try:
-            iag = get_cached_model(ckpt_path, device_choice) if (ckpt_path and use_cuda) else None
-            with gpu_exclusive(iag):
-                backend = BACKENDS[backend_name](device="cuda" if use_cuda else "cpu")
-                res = image_to_point_cloud(
-                    pil_img, obj_box, backend=backend, seed=seed, remove_human=remove_human,
-                    progress=lambda f: prog.progress(f, text=f"{backend_name} {f * 100:.0f}%"),
-                )
-        except Exception as exc:
-            prog.empty()
-            st.error(f"Lỗi Image-to-3D: {exc}")
-            return None, ""
-        prog.empty()
-        if use_cuda and res["device"] == "cpu":
-            st.warning(f"GPU hết VRAM → đã tự chuyển sang chạy {backend_name} trên CPU.")
-        cache[gen_key] = {"raw_yup": res["raw_yup"], "preview": res["preview"]}
-        while len(cache) > 4:
-            cache.pop(next(iter(cache)))
-
-    entry = cache.get(gen_key)
-    if entry is None:
-        st.info("Bấm **Sinh 3D từ ảnh** (lần đầu nạp weights mất thêm thời gian, ~1–2 phút). "
-                "Box `object` đổi thì phải sinh lại.")
         return None, ""
 
-    st.image(entry["preview"], caption=f"Object đã tách nền (rembg) — đầu vào {backend_name}", width=200)
-    st.caption("Xoay chỉnh hướng nếu vật thể bị nghiêng (trục đứng chuẩn PIAD là +Y):")
-    r1, r2, r3 = st.columns(3)
-    rx = r1.selectbox("Xoay X (°)", ROT_STEPS, key="gen_rx")
-    ry = r2.selectbox("Xoay Y (°)", ROT_STEPS, key="gen_ry")
-    rz = r3.selectbox("Xoay Z (°)", ROT_STEPS, key="gen_rz")
-    coords = finalize_points(entry["raw_yup"], rotation=(rx, ry, rz), seed=seed)
+    class_filter = st.selectbox(
+        "Lọc loại vật thể 3D",
+        ["Tự động (CLIP)", *OBJECT_CLASSES],
+        key="ret_class_filter",
+    )
+    with st.expander("Tinh chỉnh truy xuất CLIP (Visual vs Semantic)", expanded=False):
+        alpha_semantic = st.slider(
+            "Trọng số ngữ nghĩa (alpha_semantic)",
+            min_value=0.0,
+            max_value=1.0,
+            value=0.5,
+            step=0.05,
+            key="ret_alpha_semantic",
+            help="0.0 = chỉ so khớp hình dáng đa góc nhìn, 1.0 = chỉ ưu tiên nhãn CLIP phân loại.",
+        )
 
-    stem = Path(img_name).stem
-    tag = backend_name.lower().replace("-", "")
-    d1, d2 = st.columns(2)
-    d1.download_button("Tải point cloud (.txt)", _points_txt_bytes(coords), f"{stem}_{tag}.txt",
-                       mime="text/plain", width="stretch")
-    d2.download_button("Tải point cloud (.ply)", build_ply_bytes(coords, None), f"{stem}_{tag}.ply",
-                       mime="application/octet-stream", width="stretch")
+    clip_dev = "cuda" if device_choice.startswith("cuda") else "cpu"
+    index = get_cached_retrieval_index(str(CLIP_INDEX_PATH), CLIP_INDEX_PATH.stat().st_mtime)
+    ret_key = (img_sig, tuple(obj_box), class_filter, float(alpha_semantic), CLIP_INDEX_PATH.stat().st_mtime)
+    cache: dict = st.session_state.setdefault("_clip_ret_cache", {})
+    if ret_key not in cache:
+        with st.spinner(f"CLIP đang đối sánh vùng object với {len(index['paths'])} mẫu 3D đa góc nhìn..."):
+            ret = retrieve_3d_point_clouds(
+                pil_img,
+                obj_box,
+                index,
+                top_k=5,
+                alpha_semantic=float(alpha_semantic),
+                class_filter=class_filter,
+                device=clip_dev,
+            )
+        cache[ret_key] = ret
+        while len(cache) > 8:
+            cache.pop(next(iter(cache)))
+    else:
+        ret = cache[ret_key]
 
-    pc_name = f"{stem}_{tag}_s{seed}_r{rx}-{ry}-{rz}_{abs(hash(gen_key)) % 10**8}.txt"
-    pc_data = {"coords": coords, "gt_matrix": None, "orig_count": len(entry["raw_yup"]),
-               "object_cls": None, "shape_id": None}
-    return pc_data, pc_name
+    results = ret["results"]
+    if not results:
+        st.warning("Không tìm thấy mẫu 3D phù hợp trong chỉ mục.")
+        return None, ""
+
+    if st.session_state.get("_clip_ret_active_key") != ret_key:
+        st.session_state["_clip_ret_active_key"] = ret_key
+        st.session_state["ret_top_pick"] = 0
+
+    cand_labels = [
+        f"#{r['rank']} | {r['object_cls']} | score {r['score']:.3f} "
+        f"(vis {r['vis_sim']:.3f} / cls {r['cls_sim']:.2f}) | góc {r['best_view_deg']:.0f}° | {Path(r['path']).name}"
+        for r in results
+    ]
+    sel_idx = st.selectbox(
+        "Top-5 Point Cloud 3D sạch phù hợp nhất",
+        list(range(len(results))),
+        format_func=lambda i: cand_labels[i],
+        key="ret_top_pick",
+    )
+    chosen = results[sel_idx]
+    pt_path = ROOT_DIR / chosen["path"]
+    if not pt_path.is_file():
+        st.error(f"Không tìm thấy file 3D trong kho: `{pt_path}`")
+        return None, ""
+
+    pc_data = parse_point_cloud(pt_path.read_bytes(), pt_path.name)
+    best_view_img = render_point_cloud_views(
+        pc_data["coords"], yaw_angles=[chosen["best_view_deg"]], img_size=224
+    )[0]
+
+    p1, p2 = st.columns(2)
+    p1.image(ret["query_crop"], caption="Vùng object truy vấn (CLIP)", width="stretch")
+    p2.image(
+        best_view_img,
+        caption=f"Góc chiếu 3D khớp nhất ({chosen['best_view_deg']:.0f}° — {chosen['object_cls']})",
+        width="stretch",
+    )
+    top3_str = " · ".join(f"`{cls_n}` ({prob * 100:.1f}%)" for cls_n, prob in ret["pred_classes"][:3])
+    st.caption(f"⚡ Truy xuất: **{ret['elapsed_ms']:.1f} ms** | Dự đoán CLIP: {top3_str}")
+    return pc_data, pt_path.name
 
 
 def main() -> None:
@@ -596,8 +613,8 @@ def main() -> None:
 
     st.title("IAG-Net: Grounding 3D Object Affordance (Interactive Demo)")
     st.caption(
-        "Chỉ cần chọn 1 ảnh (từ Dataset, Demo hoặc Upload) — hệ thống tự động nạp Box `subject`/`object` "
-        "và Point Cloud 3D tương ứng để suy luận và hiển thị vùng affordance."
+        "Hệ thống suy luận vùng tương tác 3D trên ảnh bất kỳ: **Auto YOLO** + **CLIP Multi-View 3D Retrieval** "
+        "từ kho dữ liệu 3D sạch + **IAG-Net**."
     )
 
     CKPTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -617,6 +634,8 @@ def main() -> None:
             modes.insert(0, "Duyệt Dataset (Seen / Unseen)")
 
         source_mode = st.radio("Nguồn dữ liệu", modes, horizontal=True)
+        if source_mode != "Duyệt Dataset (Seen / Unseen)":
+            st.session_state.pop("_active_ds_meta", None)
 
         if source_mode == "Duyệt Dataset (Seen / Unseen)":
             loaded = _load_sample_from_dataset(dataset_index)
@@ -680,9 +699,9 @@ def main() -> None:
                     width="stretch",
                 )
 
-        if pc_name == GEN_PC_NAME:
-            pc_data, pc_name = _generated_point_cloud(
-                pil_img, img_name, img_sig, cur_obj_box, cur_sub_box, cur_has_sub, device_choice, ckpt_path
+        if pc_name == RET_PC_NAME:
+            pc_data, pc_name = _retrieve_point_cloud(
+                pil_img, img_name, img_sig, cur_obj_box, device_choice
             )
             if pc_data is None:
                 return

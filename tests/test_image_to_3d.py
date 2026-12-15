@@ -165,3 +165,75 @@ def test_default_backend_prefers_triposr_when_installed():
     from utils.image_to_3d import default_backend_name, triposr_available
 
     assert default_backend_name() == ("TripoSR" if triposr_available() else "Point-E")
+
+
+def test_inpaint_occluded_rgba_fills_interior_hole_and_keeps_exterior_transparent():
+    from utils.image_to_3d import inpaint_occluded_rgba
+
+    # 100x100 canvas: green background (alpha 0), solid red object [20:80, 20:80],
+    # plus a vertical human strip [0:100, 45:55] crossing the object and sticking out top/bottom.
+    arr = np.zeros((100, 100, 4), dtype=np.uint8)
+    arr[..., :3] = (0, 220, 0)  # noisy green background with alpha 0
+    arr[20:80, 20:80] = (230, 20, 20, 255)  # red object
+    arr[:, 45:55] = (20, 20, 220, 255)  # blue human arm crossing object + overhanging top/bottom
+    rgba = Image.fromarray(arr, "RGBA")
+
+    human_mask = np.zeros((100, 100), dtype=np.uint8)
+    human_mask[:, 45:55] = 255
+    human_img = Image.fromarray(human_mask, "L")
+
+    out_img, info = inpaint_occluded_rgba(rgba, human_img, method="telea", radius=5, dilate_px=2)
+    out = np.asarray(out_img)
+
+    # Interior occlusion hole inside the red square must be restored to solid red with alpha=255
+    assert info["inpainted_pixels"] > 0
+    assert info["occluded_ratio_fg"] > 0.0
+    interior_hole = out[30:70, 47:53]
+    assert np.all(interior_hole[..., 3] == 255)
+    assert interior_hole[..., 0].mean() > 200
+    assert interior_hole[..., 1].mean() < 50  # no green background bleed
+    assert interior_hole[..., 2].mean() < 50  # no blue human residue
+
+    # Overhanging exterior human top/bottom must remain erased (alpha=0)
+    assert np.all(out[0:15, 45:55, 3] == 0)
+    assert np.all(out[85:100, 45:55, 3] == 0)
+
+
+def test_inpaint_occluded_rgba_handles_no_overlap_and_full_occlusion():
+    from utils.image_to_3d import inpaint_occluded_rgba
+
+    rgba = Image.new("RGBA", (60, 60), (0, 0, 0, 0))
+    arr = np.asarray(rgba).copy()
+    arr[15:45, 15:45] = (100, 150, 200, 255)
+    obj_img = Image.fromarray(arr, "RGBA")
+
+    # Zero overlap
+    empty_human = Image.new("L", (60, 60), 0)
+    out0, info0 = inpaint_occluded_rgba(obj_img, empty_human)
+    assert info0["inpainted_pixels"] == 0
+    assert np.asarray(out0)[30, 30, 3] == 255
+
+    # Full occlusion (100% covered) -> falls back gracefully without crash
+    full_human = Image.new("L", (60, 60), 255)
+    out1, info1 = inpaint_occluded_rgba(obj_img, full_human)
+    assert info1["inpainted_pixels"] == 0
+    assert np.all(np.asarray(out1)[..., 3] == 0)
+
+
+def test_inpaint_occluded_rgba_ns_method_and_invalid_method():
+    from utils.image_to_3d import inpaint_occluded_rgba
+
+    arr = np.zeros((60, 60, 4), dtype=np.uint8)
+    arr[10:50, 10:50] = (200, 100, 50, 255)
+    rgba = Image.fromarray(arr, "RGBA")
+    mask = np.zeros((60, 60), dtype=np.uint8)
+    mask[25:35, 25:35] = 255
+    mask_img = Image.fromarray(mask, "L")
+
+    out_ns, info_ns = inpaint_occluded_rgba(rgba, mask_img, method="ns")
+    assert info_ns["method"] == "ns"
+    assert info_ns["inpainted_pixels"] > 0
+    assert np.asarray(out_ns)[30, 30, 3] == 255
+
+    with pytest.raises(ValueError, match="Unsupported"):
+        inpaint_occluded_rgba(rgba, mask_img, method="invalid")

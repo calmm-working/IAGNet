@@ -1,0 +1,90 @@
+experiment_group,setting,method,subset,n_samples,top1_cls_acc,top3_cls_acc,top5_cls_acc,mrr_at_5,mean_chamfer_dist,avg_query_ms,yolo_obj_recall50,yolo_obj_miou,yolo_sub_recall50,yolo_sub_miou,AUC,aIOU,SIM,MAE,aff_cls_acc,notes
+1_retrieval_ablation,Seen,alpha_semantic=0.00 (Visual Only),All,1012,0.355731,0.442688,0.484190,0.403393,0.102422,80.41,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Seen,alpha_semantic=0.25,All,1012,0.717391,0.797431,0.834980,0.761726,0.069702,80.41,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Seen,alpha_semantic=0.50 (Hybrid Default),All,1012,0.811265,0.839921,0.851779,0.827042,0.060500,80.41,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Seen,alpha_semantic=0.75,All,1012,0.814229,0.828063,0.830040,0.820718,0.060324,80.41,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Seen,alpha_semantic=1.00 (Semantic Only),All,1012,0.807312,0.807312,0.807312,0.807312,0.059118,80.41,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Unseen,alpha_semantic=0.00 (Visual Only),All,968,0.123967,0.242769,0.326446,0.195213,0.126018,80.46,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Unseen,alpha_semantic=0.25,All,968,0.706612,0.811983,0.849174,0.760761,0.070757,80.46,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Unseen,alpha_semantic=0.50 (Hybrid Default),All,968,0.787190,0.818182,0.837810,0.804941,0.064263,80.46,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Unseen,alpha_semantic=0.75,All,968,0.784091,0.798554,0.811983,0.793853,0.064718,80.46,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Unseen,alpha_semantic=1.00 (Semantic Only),All,968,0.778926,0.778926,0.778926,0.778926,0.058452,80.46,,,,,,,,,,CLIP ViT-B/32 multi-view (6 yaws); gallery=920 Seen/Train shapes
+1_retrieval_ablation,Overall,alpha_semantic=0.00 (Visual Only),All,1980,0.242424,0.344949,0.407071,0.301616,0.113958,80.44,,,,,,,,,,Combined Seen + Unseen test sets
+1_retrieval_ablation,Overall,alpha_semantic=0.25,All,1980,0.712121,0.804545,0.841919,0.761254,0.070218,80.44,,,,,,,,,,Combined Seen + Unseen test sets
+1_retrieval_ablation,Overall,alpha_semantic=0.50 (Hybrid Default),All,1980,0.799495,0.829293,0.844949,0.816237,0.062340,80.44,,,,,,,,,,Combined Seen + Unseen test sets
+1_retrieval_ablation,Overall,alpha_semantic=0.75,All,1980,0.799495,0.813636,0.821212,0.807584,0.062473,80.44,,,,,,,,,,Combined Seen + Unseen test sets
+1_retrieval_ablation,Overall,alpha_semantic=1.00 (Semantic Only),All,1980,0.793434,0.793434,0.793434,0.793434,0.058792,80.44,,,,,,,,,,Combined Seen + Unseen test sets
+2_occlusion_analysis,Seen,alpha_semantic=0.50 (Hybrid Default),Low (<20%),153,0.797386,0.823529,0.830065,0.811002,0.052507,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Seen,alpha_semantic=0.50 (Hybrid Default),Medium (20-40%),224,0.745536,0.781250,0.808036,0.767857,0.058807,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Seen,alpha_semantic=0.50 (Hybrid Default),High (>=40%),635,0.837795,0.864567,0.872441,0.851785,0.063023,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Unseen,alpha_semantic=0.50 (Hybrid Default),Low (<20%),139,0.690647,0.697842,0.719424,0.697722,0.062023,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Unseen,alpha_semantic=0.50 (Hybrid Default),Medium (20-40%),261,0.812261,0.846743,0.862069,0.830587,0.049779,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Unseen,alpha_semantic=0.50 (Hybrid Default),High (>=40%),568,0.799296,0.834507,0.855634,0.819396,0.071466,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Overall,alpha_semantic=0.50 (Hybrid Default),Low (<20%),292,0.746575,0.763699,0.777397,0.757078,0.057037,,,,,,,,,,,Combined Seen + Unseen occlusion stratification
+2_occlusion_analysis,Overall,alpha_semantic=0.50 (Hybrid Default),Medium (20-40%),485,0.781443,0.816495,0.837113,0.801615,0.053948,,,,,,,,,,,Combined Seen + Unseen occlusion stratification
+2_occlusion_analysis,Overall,alpha_semantic=0.50 (Hybrid Default),High (>=40%),1203,0.819618,0.850374,0.864505,0.836492,0.067010,,,,,,,,,,,Combined Seen + Unseen occlusion stratification
+2_occlusion_analysis,Seen,alpha_semantic=0.00 (Visual Only),Low (<20%),153,0.450980,0.555556,0.581699,0.504357,0.091543,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Seen,alpha_semantic=0.00 (Visual Only),Medium (20-40%),224,0.245536,0.334821,0.375000,0.293452,0.108708,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Seen,alpha_semantic=0.00 (Visual Only),High (>=40%),635,0.371654,0.453543,0.499213,0.417848,0.102826,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Unseen,alpha_semantic=0.00 (Visual Only),Low (<20%),139,0.143885,0.266187,0.345324,0.214269,0.124121,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Unseen,alpha_semantic=0.00 (Visual Only),Medium (20-40%),261,0.153257,0.249042,0.352490,0.216667,0.115151,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Unseen,alpha_semantic=0.00 (Visual Only),High (>=40%),568,0.105634,0.234155,0.309859,0.180692,0.131476,,,,,,,,,,,Stratified by subject-object bounding box overlap ratio
+2_occlusion_analysis,Overall,alpha_semantic=0.00 (Visual Only),Low (<20%),292,0.304795,0.417808,0.469178,0.366267,0.107051,,,,,,,,,,,Combined Seen + Unseen occlusion stratification
+2_occlusion_analysis,Overall,alpha_semantic=0.00 (Visual Only),Medium (20-40%),485,0.195876,0.288660,0.362887,0.252131,0.112175,,,,,,,,,,,Combined Seen + Unseen occlusion stratification
+2_occlusion_analysis,Overall,alpha_semantic=0.00 (Visual Only),High (>=40%),1203,0.246052,0.349958,0.409809,0.305874,0.116354,,,,,,,,,,,Combined Seen + Unseen occlusion stratification
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Bag,15,0.933333,0.933333,0.933333,0.933333,0.056392,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Bed,28,1.000000,1.000000,1.000000,1.000000,0.038659,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Bottle,61,0.983607,0.983607,0.983607,0.983607,0.030259,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Bowl,28,0.928571,0.964286,0.964286,0.946429,0.046026,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Chair,199,0.683417,0.748744,0.773869,0.716583,0.059852,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Clock,9,1.000000,1.000000,1.000000,1.000000,0.030404,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Dishwasher,20,0.850000,0.850000,0.850000,0.850000,0.025755,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Display,52,0.942308,1.000000,1.000000,0.967949,0.022158,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Door,25,0.920000,0.920000,0.920000,0.920000,0.082660,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Earphone,35,0.971429,0.971429,0.971429,0.971429,0.141125,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Faucet,48,0.979167,1.000000,1.000000,0.989583,0.109443,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Hat,35,0.942857,0.942857,0.942857,0.942857,0.071989,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Keyboard,25,0.880000,0.920000,0.920000,0.900000,0.020927,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Knife,47,0.914894,0.936170,0.936170,0.925532,0.026266,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Laptop,58,0.724138,0.741379,0.793103,0.744828,0.055317,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Microwave,27,0.740741,0.740741,0.777778,0.750000,0.044137,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Mug,35,0.628571,0.628571,0.628571,0.628571,0.071104,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Refrigerator,28,0.928571,0.964286,0.964286,0.946429,0.022778,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Scissors,10,0.800000,0.800000,0.800000,0.800000,0.089119,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),StorageFurniture,53,0.433962,0.452830,0.509434,0.457547,0.081941,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Table,100,0.840000,0.900000,0.900000,0.868333,0.066530,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),TrashCan,28,0.535714,0.535714,0.535714,0.535714,0.078025,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Seen,alpha_semantic=0.50 (Hybrid Default),Vase,46,0.869565,0.869565,0.869565,0.869565,0.090813,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Unseen,alpha_semantic=0.50 (Hybrid Default),Bed,145,0.979310,0.993103,0.993103,0.985057,0.041464,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Unseen,alpha_semantic=0.50 (Hybrid Default),Dishwasher,104,0.855769,0.875000,0.875000,0.865385,0.035640,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Unseen,alpha_semantic=0.50 (Hybrid Default),Laptop,296,0.736486,0.763514,0.797297,0.756081,0.049015,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Unseen,alpha_semantic=0.50 (Hybrid Default),Microwave,138,0.652174,0.717391,0.746377,0.684420,0.047103,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Unseen,alpha_semantic=0.50 (Hybrid Default),Scissors,53,0.754717,0.754717,0.773585,0.758491,0.099529,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+3_per_class_retrieval,Unseen,alpha_semantic=0.50 (Hybrid Default),Vase,232,0.788793,0.827586,0.844828,0.809914,0.112946,,,,,,,,,,,Per-class breakdown on hybrid CLIP retrieval
+4_yolo_detection,Seen,yolo_piad_seen.pt,All,1012,,,,,,,0.787549,0.680816,0.782394,0.664883,,,,,,no_object_found=1; has_subject_agreement=0.9644
+4_yolo_detection,Unseen,yolo_piad_unseen.pt,All,968,,,,,,,0.526860,0.488230,0.667355,0.590970,,,,,,no_object_found=0; has_subject_agreement=0.9112
+4_yolo_detection,Overall,yolo_piad_seen + yolo_piad_unseen,All,1980,,,,,,,0.660101,0.586663,0.726124,0.628729,,,,,,no_object_found=1; has_subject_agreement=0.9384
+5_downstream_iagnet,Seen,GT Box + GT 3D (Baseline),All,1012,,,,,,,,,,,0.852278,0.212338,0.564172,0.088486,0.829051,IAG_Seen.pt; Exact GT 3D labels
+5_downstream_iagnet,Seen,GT Box + CLIP Retrieved 3D,All,1012,,,,,,,,,,,0.685123,0.103371,0.371115,0.139788,0.797431,IAG_Seen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Seen,GT Box + CLIP Retrieved 3D,Top-1 Class Hit,821,,,,,,,,,,,0.701719,0.115461,0.391534,0.138345,0.817296,IAG_Seen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Seen,GT Box + CLIP Retrieved 3D,Low (<20%),153,,,,,,,,,,,0.715146,0.139901,0.373600,0.135603,0.849673,IAG_Seen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Seen,GT Box + CLIP Retrieved 3D,Medium (20-40%),224,,,,,,,,,,,0.707446,0.095089,0.344913,0.131429,0.816964,IAG_Seen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Seen,GT Box + CLIP Retrieved 3D,High (>=40%),635,,,,,,,,,,,0.669973,0.097449,0.379759,0.143746,0.777953,IAG_Seen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Seen,YOLO Auto-Box + CLIP Retrieved 3D (End-to-End),All,1012,,,,,,,,,,,0.672187,0.101273,0.357474,0.140040,0.747036,IAG_Seen.pt; End-to-end auto detection + CLIP 3D retrieval; GT via 3D NN
+5_downstream_iagnet,Seen,YOLO Auto-Box + CLIP Retrieved 3D (End-to-End),Top-1 Class Hit,780,,,,,,,,,,,0.692257,0.115438,0.383935,0.139023,0.806410,IAG_Seen.pt; End-to-end auto detection + CLIP 3D retrieval; GT via 3D NN
+5_downstream_iagnet,Unseen,GT Box + GT 3D (Baseline),All,968,,,,,,,,,,,0.737248,0.087416,0.383573,0.117280,0.571281,IAG_Unseen.pt; Exact GT 3D labels
+5_downstream_iagnet,Unseen,GT Box + CLIP Retrieved 3D,All,968,,,,,,,,,,,0.662734,0.064303,0.329179,0.141385,0.550620,IAG_Unseen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Unseen,GT Box + CLIP Retrieved 3D,Top-1 Class Hit,762,,,,,,,,,,,0.674964,0.064858,0.339084,0.135856,0.507874,IAG_Unseen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Unseen,GT Box + CLIP Retrieved 3D,Low (<20%),139,,,,,,,,,,,0.691160,0.083004,0.274558,0.143974,0.611511,IAG_Unseen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Unseen,GT Box + CLIP Retrieved 3D,Medium (20-40%),261,,,,,,,,,,,0.696726,0.070119,0.279482,0.129538,0.532567,IAG_Unseen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Unseen,GT Box + CLIP Retrieved 3D,High (>=40%),568,,,,,,,,,,,0.639516,0.056562,0.365383,0.146195,0.544014,IAG_Unseen.pt; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Unseen,YOLO Auto-Box + CLIP Retrieved 3D (End-to-End),All,968,,,,,,,,,,,0.668565,0.064264,0.337627,0.142345,0.506198,IAG_Unseen.pt; End-to-end auto detection + CLIP 3D retrieval; GT via 3D NN
+5_downstream_iagnet,Unseen,YOLO Auto-Box + CLIP Retrieved 3D (End-to-End),Top-1 Class Hit,645,,,,,,,,,,,0.684084,0.067286,0.356492,0.136861,0.496124,IAG_Unseen.pt; End-to-end auto detection + CLIP 3D retrieval; GT via 3D NN
+5_downstream_iagnet,Overall,GT Box + GT 3D (Baseline),All,1980,,,,,,,,,,,0.795949,0.151165,0.475879,0.102563,0.703030,Combined IAG_Seen + IAG_Unseen; Exact GT 3D labels
+5_downstream_iagnet,Overall,GT Box + CLIP Retrieved 3D,All,1980,,,,,,,,,,,0.674402,0.084663,0.350613,0.140569,0.676768,Combined IAG_Seen + IAG_Unseen; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Overall,GT Box + CLIP Retrieved 3D,Top-1 Class Hit,1583,,,,,,,,,,,0.688951,0.091313,0.366286,0.137147,0.668351,Combined IAG_Seen + IAG_Unseen; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Overall,GT Box + CLIP Retrieved 3D,Low (<20%),292,,,,,,,,,,,0.703434,0.112119,0.326453,0.139588,0.736301,Combined IAG_Seen + IAG_Unseen; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Overall,GT Box + CLIP Retrieved 3D,Medium (20-40%),485,,,,,,,,,,,0.701845,0.082042,0.309702,0.130411,0.663918,Combined IAG_Seen + IAG_Unseen; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Overall,GT Box + CLIP Retrieved 3D,High (>=40%),1203,,,,,,,,,,,0.655993,0.078682,0.372971,0.144902,0.667498,Combined IAG_Seen + IAG_Unseen; GT labels transferred via 3D unit-sphere NN; aff_cls_acc is exact
+5_downstream_iagnet,Overall,YOLO Auto-Box + CLIP Retrieved 3D (End-to-End),All,1980,,,,,,,,,,,0.670420,0.083216,0.347771,0.141167,0.629293,Combined IAG_Seen + IAG_Unseen; End-to-end auto detection + CLIP 3D retrieval; GT via 3D NN
+5_downstream_iagnet,Overall,YOLO Auto-Box + CLIP Retrieved 3D (End-to-End),Top-1 Class Hit,1425,,,,,,,,,,,0.688534,0.093501,0.371513,0.138045,0.665965,Combined IAG_Seen + IAG_Unseen; End-to-end auto detection + CLIP 3D retrieval; GT via 3D NN

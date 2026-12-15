@@ -107,18 +107,158 @@ def occlusion_ratio(obj_box: list[int], sub_box: list[int], has_subject: bool) -
     return float(ix * iy / area)
 
 
-def preprocess_object(img: Image.Image, obj_box: list[int], size: int = 256, fg_ratio: float = 0.8,
-                      rembg_model: str = DEFAULT_REMBG, remove_human: bool = False,
-                      background: tuple[int, int, int] = (255, 255, 255)) -> Image.Image:
-    """Crop + background removal (+ optional person removal) + square pad on ``background``."""
+def inpaint_occluded_rgba(
+    rgba: Image.Image,
+    human_mask: Image.Image,
+    method: str = "telea",
+    radius: int = 5,
+    dilate_px: int = 3,
+    alpha_threshold: int = 128,
+) -> tuple[Image.Image, dict[str, Any]]:
+    """Subtract ``human_mask`` from ``rgba`` and inpaint interior occlusion holes.
+
+    Only pixels falling inside the visible object's convex hull (and foreground) are
+    inpainted so overhanging body parts outside the object stay transparent.
+    """
+    if method not in {"telea", "ns"}:
+        raise ValueError(f"Unsupported inpainting method {method!r}; expected 'telea' or 'ns'")
+
+    import cv2
+
+    arr = np.asarray(rgba.convert("RGBA")).copy()
+    h, w = arr.shape[:2]
+    m = np.asarray(human_mask.convert("L").resize(rgba.size), dtype=np.uint8)
+
+    fg_mask = arr[..., 3] >= alpha_threshold
+    hum_mask = m >= alpha_threshold
+    obj_visible = fg_mask & (~hum_mask)
+
+    sub_arr = arr.copy()
+    sub_arr[..., 3] = np.clip(arr[..., 3].astype(np.int16) - m.astype(np.int16), 0, 255).astype(np.uint8)
+
+    empty_mask = Image.fromarray(np.zeros((h, w), dtype=np.uint8), "L")
+    if int(obj_visible.sum()) < 16:
+        return Image.fromarray(sub_arr, "RGBA"), {
+            "inpainted_pixels": 0,
+            "occluded_ratio_fg": 0.0,
+            "mask_preview": empty_mask,
+            "method": method,
+        }
+
+    ys, xs = np.nonzero(obj_visible)
+    pts = np.stack([xs, ys], axis=1).astype(np.int32)
+    obj_hull = np.zeros((h, w), dtype=np.uint8)
+    if len(pts) >= 3:
+        hull = cv2.convexHull(pts).reshape(-1, 2)
+        cv2.fillConvexPoly(obj_hull, hull, 255)
+
+    fg_hull = fg_mask & (obj_hull > 0)
+    hole_mask = (hum_mask & fg_hull).astype(np.uint8) * 255
+    if dilate_px > 0 and hole_mask.any():
+        ksize = 2 * int(dilate_px) + 1
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize))
+        hole_mask = cv2.dilate(hole_mask, kernel)
+        hole_mask = np.where(fg_hull, hole_mask, 0).astype(np.uint8)
+
+    if not hole_mask.any():
+        return Image.fromarray(sub_arr, "RGBA"), {
+            "inpainted_pixels": 0,
+            "occluded_ratio_fg": 0.0,
+            "mask_preview": empty_mask,
+            "method": method,
+        }
+
+    hole_bool = hole_mask > 0
+    known_obj = obj_visible & (~hole_bool)
+    if not known_obj.any():
+        known_obj = obj_visible
+
+    # Fill outside visible object pixels with object mean RGB to avoid background color bleed.
+    mean_rgb = arr[known_obj, :3].mean(axis=0).round().astype(np.uint8)
+    work_rgb = np.empty((h, w, 3), dtype=np.uint8)
+    work_rgb[:] = mean_rgb
+    work_rgb[known_obj] = arr[known_obj, :3]
+
+    flag = cv2.INPAINT_TELEA if method == "telea" else cv2.INPAINT_NS
+    inpainted_bgr = cv2.inpaint(cv2.cvtColor(work_rgb, cv2.COLOR_RGB2BGR), hole_mask, float(radius), flag)
+    inpainted_rgb = cv2.cvtColor(inpainted_bgr, cv2.COLOR_BGR2RGB)
+
+    out_arr = sub_arr.copy()
+    out_arr[hole_bool, :3] = inpainted_rgb[hole_bool]
+    out_arr[hole_bool, 3] = 255
+
+    fg_total = max(1, int(fg_mask.sum()))
+    inpainted_pixels = int(hole_bool.sum())
+    return Image.fromarray(out_arr, "RGBA"), {
+        "inpainted_pixels": inpainted_pixels,
+        "occluded_ratio_fg": float(inpainted_pixels / fg_total),
+        "mask_preview": Image.fromarray(hole_mask, "L"),
+        "method": method,
+    }
+
+
+def preprocess_object_with_info(
+    img: Image.Image,
+    obj_box: list[int],
+    size: int = 256,
+    fg_ratio: float = 0.8,
+    rembg_model: str = DEFAULT_REMBG,
+    remove_human: bool = False,
+    inpaint_occlusion: bool = False,
+    inpaint_method: str = "telea",
+    inpaint_radius: int = 5,
+    background: tuple[int, int, int] = (255, 255, 255),
+) -> tuple[Image.Image, dict[str, Any]]:
+    """Crop + background removal (+ optional person removal & occlusion inpainting) + square pad."""
     from rembg import remove
 
     crop, _ = crop_with_padding(img.convert("RGB"), obj_box)
     rgba = remove_background(crop, rembg_model)
-    if remove_human:
+    info: dict[str, Any] = {}
+    if remove_human or inpaint_occlusion:
         human = remove(crop, session=_rembg_session(HUMAN_SEG_MODEL), only_mask=True)
-        rgba = subtract_mask(rgba, human)
-    return square_pad_rgba(rgba, size=size, fg_ratio=fg_ratio, background=background)
+        rgba_sub = subtract_mask(rgba, human)
+        if inpaint_occlusion:
+            rgba, inp_info = inpaint_occluded_rgba(
+                rgba, human, method=inpaint_method, radius=inpaint_radius
+            )
+            try:
+                preview_no_inp = square_pad_rgba(
+                    rgba_sub, size=size, fg_ratio=fg_ratio, background=background
+                )
+            except ValueError:
+                preview_no_inp = None
+            info = {
+                "preview_without_inpaint": preview_no_inp,
+                "inpaint_mask": inp_info["mask_preview"],
+                "inpainted_pixels": inp_info["inpainted_pixels"],
+                "occluded_ratio_fg": inp_info["occluded_ratio_fg"],
+                "inpaint_method": inpaint_method,
+            }
+        else:
+            rgba = rgba_sub
+    return square_pad_rgba(rgba, size=size, fg_ratio=fg_ratio, background=background), info
+
+
+def preprocess_object(img: Image.Image, obj_box: list[int], size: int = 256, fg_ratio: float = 0.8,
+                      rembg_model: str = DEFAULT_REMBG, remove_human: bool = False,
+                      inpaint_occlusion: bool = False, inpaint_method: str = "telea",
+                      inpaint_radius: int = 5,
+                      background: tuple[int, int, int] = (255, 255, 255)) -> Image.Image:
+    """Crop + background removal (+ optional person removal / occlusion inpainting) + square pad."""
+    preview, _ = preprocess_object_with_info(
+        img,
+        obj_box,
+        size=size,
+        fg_ratio=fg_ratio,
+        rembg_model=rembg_model,
+        remove_human=remove_human,
+        inpaint_occlusion=inpaint_occlusion,
+        inpaint_method=inpaint_method,
+        inpaint_radius=inpaint_radius,
+        background=background,
+    )
+    return preview
 
 
 # --------------------------------------------------------------------------- geometry
@@ -401,10 +541,11 @@ def to_piad_frame(pts: np.ndarray, backend: Any) -> np.ndarray:
 
 def image_to_point_cloud(img: Image.Image, obj_box: list[int], backend: Any | None = None, seed: int = 0,
                          rotation: tuple[float, float, float] = (0, 0, 0), rembg_model: str = DEFAULT_REMBG,
-                         remove_human: bool = False,
+                         remove_human: bool = False, inpaint_occlusion: bool = False,
+                         inpaint_method: str = "telea", inpaint_radius: int = 5,
                          device: str = "cuda", progress: Callable[[float], None] | None = None,
                          unload: bool = True) -> dict[str, Any]:
-    """Full pipeline. Returns ``{"coords": (2048,3) float32 Y-up, "raw": raw pts, "preview": PIL}``.
+    """Full pipeline. Returns ``{"coords": (2048,3) float32 Y-up, "raw_yup": ..., "preview": PIL, ...}``.
 
     Falls back to CPU on CUDA OOM.
     """
@@ -412,9 +553,18 @@ def image_to_point_cloud(img: Image.Image, obj_box: list[int], backend: Any | No
 
     owned = backend is None
     backend = backend or BACKENDS[default_backend_name()](device=device)
-    preview = preprocess_object(img, obj_box, size=backend.input_size, fg_ratio=backend.fg_ratio,
-                                rembg_model=rembg_model, remove_human=remove_human,
-                                background=backend.background)
+    preview, inpaint_info = preprocess_object_with_info(
+        img,
+        obj_box,
+        size=backend.input_size,
+        fg_ratio=backend.fg_ratio,
+        rembg_model=rembg_model,
+        remove_human=remove_human,
+        inpaint_occlusion=inpaint_occlusion,
+        inpaint_method=inpaint_method,
+        inpaint_radius=inpaint_radius,
+        background=backend.background,
+    )
     free_cuda()
     used_device = backend.device_str
     try:
@@ -432,7 +582,7 @@ def image_to_point_cloud(img: Image.Image, obj_box: list[int], backend: Any | No
     coords = finalize_points(raw_yup, N_POINTS, rotation=rotation, seed=seed)
     # "raw_yup" = denoised points already in the PIAD frame - re-finalize it after a user rotation.
     return {"coords": coords, "raw_yup": raw_yup, "raw_full": raw, "preview": preview,
-            "device": used_device, "backend": backend.name}
+            "inpaint_info": inpaint_info, "device": used_device, "backend": backend.name}
 
 
 def _main() -> int:

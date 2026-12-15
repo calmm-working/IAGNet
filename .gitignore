@@ -137,7 +137,9 @@ ckpts/*
 !ckpts/IAG_Unseen.pt
 !ckpts/yolo_piad_*.pt
 !ckpts/yolo_piad_*.json
-runs/
+!ckpts/clip_3d_index.npz
+runs/*
+!runs/final_report_experiments.csv
 # YOLO / Image-to-3D generated data, caches and downloaded weights
 datasets/
 point_e_model_cache/
